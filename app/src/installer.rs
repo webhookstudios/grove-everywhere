@@ -364,7 +364,22 @@ mod windows {
         }
         .map_err(|e| format!("Could not start the uninstaller: {e}"))?;
         match status.code() {
-            Some(0) | Some(3010) => Ok(()),
+            Some(0) | Some(3010) => {
+                // A setup program's uninstaller (unins000.exe) hands over to a copy of itself and
+                // returns at once; it deletes itself when it's done, so wait for that.
+                if !lower.contains("msiexec") {
+                    let (program, _) = split_command(&cmd);
+                    let program = PathBuf::from(program);
+                    let start = std::time::Instant::now();
+                    while program.exists() && start.elapsed() < std::time::Duration::from_secs(180) {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                    }
+                    if program.exists() {
+                        return Err("Removing the app is taking too long. It may still finish on its own.".into());
+                    }
+                }
+                Ok(())
+            }
             Some(code) => Err(format!("The app could not be removed (error {code}). If it is open, close it and try again.")),
             None => Err("The uninstaller stopped.".into()),
         }

@@ -25,7 +25,13 @@ jobs:
         env:
           GROVE_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GROVE_DATA_DIR: ${{ runner.temp }}\grove-data
-        run: target\release\grove.exe --install-test leaf plot
+        shell: pwsh
+        # Grove is a windowed program, so wait for it and collect what it prints.
+        run: |
+          $p = Start-Process -FilePath target\release\grove.exe -ArgumentList '--install-test','leaf','plot' -Wait -PassThru -NoNewWindow -RedirectStandardOutput install-test.txt
+          Get-Content install-test.txt
+          if ($p.ExitCode -ne 0) { exit 1 }
+          if (-not (Select-String -Path install-test.txt -Pattern '^PASS' -Quiet)) { exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: grove-windows
