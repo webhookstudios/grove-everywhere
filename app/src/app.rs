@@ -527,7 +527,7 @@ impl GroveApp {
             ui.add_space(10.0);
         }
         // Apps with a download for this computer that aren't on a shelf yet.
-        let unshelved: Vec<usize> = (0..self.apps.len()).filter(|&i| shelf::find(&self.apps[i].repo).is_none()).collect();
+        let unshelved: Vec<usize> = (0..self.apps.len()).filter(|&i| !shelf::on_shelf(&self.apps[i].repo)).collect();
         let more: Vec<(&'static Shelf, Option<usize>)> = unshelved.into_iter().map(|i| (self.shelf_of(i), Some(i))).collect();
         if !more.is_empty() {
             ui.add_space(6.0);

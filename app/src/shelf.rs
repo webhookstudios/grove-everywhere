@@ -45,13 +45,24 @@ pub const GROUPS: &[(&str, &[Shelf])] = &[
     ]),
 ];
 
+/// Apps that aren't on a shelf but get their own name, kind and icon where they show up under
+/// "More apps" (on the computers they have a download for).
+pub const MORE: &[Shelf] = &[
+    app("sheaf", "Sheaf", "Window tabs", "Tab groups for any window. Put windows from different apps into one slot with a tab bar."),
+];
+
 /// The order the Spotlight goes through; apps not out for this computer are skipped.
 pub const SPOTLIGHT: &[&str] = &["quill", "plot", "dais", "folio", "thrum", "fireside", "cocoon", "finch", "current"];
 /// Apps still being made that the Spotlight shows as "Coming later".
 pub const SPOTLIGHT_LATER: &[&str] = &["fathom", "glint"];
 
 pub fn find(repo: &str) -> Option<&'static Shelf> {
-    GROUPS.iter().flat_map(|(_, items)| items.iter()).find(|s| s.repo == repo)
+    GROUPS.iter().flat_map(|(_, items)| items.iter()).chain(MORE).find(|s| s.repo == repo)
+}
+
+/// Is the app on one of the Discover shelves (rather than under "More apps")?
+pub fn on_shelf(repo: &str) -> bool {
+    GROUPS.iter().flat_map(|(_, items)| items.iter()).any(|s| s.repo == repo)
 }
 
 /// The app's icon, bundled so it shows before anything is downloaded.
@@ -72,6 +83,7 @@ pub fn icon(repo: &str) -> Option<&'static [u8]> {
         "plot" => include_bytes!("../assets/icons/plot.svg"),
         "quill" => include_bytes!("../assets/icons/quill.svg"),
         "rustle" => include_bytes!("../assets/icons/rustle.svg"),
+        "sheaf" => include_bytes!("../assets/icons/sheaf.svg"),
         "thrum" => include_bytes!("../assets/icons/thrum.svg"),
         _ => return None,
     })
