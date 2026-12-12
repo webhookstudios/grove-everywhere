@@ -1,6 +1,6 @@
 //! The Grove window: Discover (Spotlight, picture cards by group), Installed and Updates, and a
-//! details window for each app. On Windows Grove installs, updates, opens and removes apps itself
-//! (installer.rs); on a Mac, until that's ready, Get opens the app's download.
+//! details window for each app. Grove installs, updates, opens and removes apps itself
+//! (installer.rs) on Windows and on a Mac.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, mpsc};

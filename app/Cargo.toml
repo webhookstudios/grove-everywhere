@@ -28,3 +28,7 @@ egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 [target.'cfg(windows)'.dependencies]
 # The uninstall list in the registry: what's installed and how to remove it.
 winreg = "0.55"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Reads each app's Info.plist (bundle id and version).
+plist = "1"

@@ -5,6 +5,10 @@
 //! installers are asked for it with MSIINSTALLPERUSER=1. What's installed, and how to remove it,
 //! comes from the uninstall list Windows keeps in the registry.
 //!
+//! On a Mac the app is copied out of its disk image into Applications (the shared one when this
+//! user can write to it, otherwise ~/Applications). What's installed comes from each app's
+//! Info.plist (bundle id io.github.webhookstudios.<Name>); removing moves the app to the Trash.
+//!
 //! Elsewhere (and with `GROVE_FAKE_INSTALL=1`) a pretend installer stands in, so the window can be
 //! tried on Linux: it remembers "installed" versions in a file and changes nothing else.
 
@@ -35,7 +39,7 @@ pub enum Step {
 
 /// Can Grove install apps on this computer yet?
 pub fn supported() -> bool {
-    fake() || cfg!(windows)
+    fake() || cfg!(windows) || cfg!(target_os = "macos")
 }
 
 fn fake() -> bool {
@@ -55,7 +59,11 @@ pub fn installed(titles: &[(String, String)]) -> HashMap<String, Installed> {
     {
         windows::installed(titles)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        mac::installed(titles)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         HashMap::new()
     }
@@ -88,7 +96,11 @@ pub fn uninstall(repo: &str, app: &Installed, step: &dyn Fn(Step)) -> Result<(),
     {
         windows::uninstall(app)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        mac::uninstall(app)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = app;
         Err("Removing apps from Grove isn't ready on this computer yet.".into())
@@ -101,6 +113,9 @@ pub fn open(app: &Installed, title: &str) -> Result<(), String> {
         return Ok(());
     }
     match &app.program {
+        #[cfg(target_os = "macos")]
+        Some(p) => std::process::Command::new("open").arg(p).spawn().map(|_| ()).map_err(|e| format!("Could not open {title}: {e}")),
+        #[cfg(not(target_os = "macos"))]
         Some(p) => std::process::Command::new(p).spawn().map(|_| ()).map_err(|e| format!("Could not open {title}: {e}")),
         None => Err(format!("Could not find where {title} is installed. Open it from the Start menu.")),
     }
@@ -239,10 +254,132 @@ fn run_installer(path: &Path) -> Result<(), String> {
     {
         windows::run_installer(path)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        mac::run_installer(path)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = path;
         Err("Installing apps from Grove isn't ready on this computer yet.".into())
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::*;
+    use std::process::Command;
+
+    const BUNDLE_PREFIX: &str = "io.github.webhookstudios.";
+
+    fn folders() -> Vec<PathBuf> {
+        let mut v = vec![PathBuf::from("/Applications")];
+        if let Some(home) = dirs::home_dir() {
+            v.push(home.join("Applications"));
+        }
+        v
+    }
+
+    /// (bundle id, version) from an app's Info.plist.
+    fn bundle_info(app: &Path) -> Option<(String, String)> {
+        let dict = plist::Value::from_file(app.join("Contents/Info.plist")).ok()?.into_dictionary()?;
+        let id = dict.get("CFBundleIdentifier")?.as_string()?.to_string();
+        let version = dict.get("CFBundleShortVersionString").or_else(|| dict.get("CFBundleVersion")).and_then(|v| v.as_string()).unwrap_or_default().to_string();
+        Some((id, version))
+    }
+
+    pub fn installed(titles: &[(String, String)]) -> HashMap<String, Installed> {
+        let mut out = HashMap::new();
+        for folder in folders() {
+            let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+            for path in entries.flatten().map(|e| e.path()) {
+                if path.extension().is_none_or(|e| e != "app") {
+                    continue;
+                }
+                let Some((id, version)) = bundle_info(&path) else { continue };
+                let Some(name) = id.strip_prefix(BUNDLE_PREFIX) else { continue };
+                let Some((repo, _)) = titles.iter().find(|(_, t)| t.eq_ignore_ascii_case(name)) else { continue };
+                out.entry(repo.clone()).or_insert(Installed { version, uninstall: path.display().to_string(), quiet_uninstall: None, program: Some(path) });
+            }
+        }
+        out
+    }
+
+    /// Opens the disk image out of sight, copies the app into Applications (replacing an older
+    /// copy), and closes the image again.
+    pub fn run_installer(dmg: &Path) -> Result<(), String> {
+        let mount = std::env::temp_dir().join(format!("grove-mount-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&mount);
+        let ok = Command::new("hdiutil")
+            .args(["attach", "-nobrowse", "-noautoopen", "-noverify", "-quiet", "-mountpoint"])
+            .arg(&mount)
+            .arg(dmg)
+            .status()
+            .map_err(|e| format!("Could not open the disk image: {e}"))?;
+        if !ok.success() {
+            return Err("Could not open the disk image.".into());
+        }
+        let result = copy_app(&mount);
+        let _ = Command::new("hdiutil").args(["detach", "-quiet", "-force"]).arg(&mount).status();
+        let _ = std::fs::remove_dir(&mount);
+        result
+    }
+
+    fn copy_app(mount: &Path) -> Result<(), String> {
+        let app = std::fs::read_dir(mount)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|e| e == "app") && !p.is_symlink())
+            .ok_or("The disk image has no app in it.")?;
+        let name = app.file_name().unwrap().to_owned();
+        // The shared Applications folder when this user can write to it (admins can), else their own.
+        let shared = PathBuf::from("/Applications");
+        let folder = if writable(&shared) { shared } else { dirs::home_dir().ok_or("No home folder.")?.join("Applications") };
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let dest = folder.join(&name);
+        // Copy next to the old app first, then swap, so a failed copy leaves the old one working.
+        let fresh = folder.join(format!(".{}.grove-new", name.to_string_lossy()));
+        let _ = std::fs::remove_dir_all(&fresh);
+        let copied = Command::new("ditto").arg(&app).arg(&fresh).status().map_err(|e| format!("Could not copy the app: {e}"))?;
+        if !copied.success() {
+            let _ = std::fs::remove_dir_all(&fresh);
+            return Err("Could not copy the app into Applications.".into());
+        }
+        if dest.exists() {
+            to_trash(&dest)?;
+        }
+        std::fs::rename(&fresh, &dest).map_err(|e| format!("Could not put the app in Applications: {e}"))
+    }
+
+    fn writable(dir: &Path) -> bool {
+        let probe = dir.join(format!(".grove-write-test-{}", std::process::id()));
+        let ok = std::fs::write(&probe, b"").is_ok();
+        let _ = std::fs::remove_file(&probe);
+        ok
+    }
+
+    /// Moves an app to the Trash, like dragging it there in Finder.
+    fn to_trash(app: &Path) -> Result<(), String> {
+        let trash = dirs::home_dir().ok_or("No home folder.")?.join(".Trash");
+        let _ = std::fs::create_dir_all(&trash);
+        let stem = app.file_stem().unwrap_or_default().to_string_lossy().to_string();
+        let mut target = trash.join(app.file_name().unwrap_or_default());
+        let mut n = 2;
+        while target.exists() {
+            target = trash.join(format!("{stem} {n}.app"));
+            n += 1;
+        }
+        if std::fs::rename(app, &target).is_ok() {
+            return Ok(());
+        }
+        // A different disk than the Trash: remove it instead.
+        std::fs::remove_dir_all(app).map_err(|e| format!("Could not remove the app: {e}"))
+    }
+
+    pub fn uninstall(app: &Installed) -> Result<(), String> {
+        let path = app.program.clone().ok_or("Could not find the app.")?;
+        to_trash(&path)
     }
 }
 

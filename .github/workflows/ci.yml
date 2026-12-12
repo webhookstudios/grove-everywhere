@@ -51,6 +51,11 @@ jobs:
           cargo build --release -p grove --target aarch64-apple-darwin
           cargo build --release -p grove --target x86_64-apple-darwin
           lipo -create -output grove target/aarch64-apple-darwin/release/grove target/x86_64-apple-darwin/release/grove
+      - name: Really install and remove Leaf and Plot
+        env:
+          GROVE_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GROVE_DATA_DIR: ${{ runner.temp }}/grove-data
+        run: ./grove --install-test leaf plot | tee install-test.txt && grep -q '^PASS' install-test.txt
       - uses: actions/upload-artifact@v4
         with:
           name: grove-mac
