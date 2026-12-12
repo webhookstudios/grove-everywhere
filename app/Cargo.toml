@@ -1,0 +1,26 @@
+[package]
+name = "grove"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "One library to install, update and remove every webhookstudios app"
+
+[[bin]]
+name = "grove"
+path = "src/main.rs"
+
+[dependencies]
+sedge-kit = { path = "../crates/sedge-kit" }
+egui.workspace = true
+eframe.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+dirs.workspace = true
+egui_extras = { version = "0.38", default-features = false, features = ["image", "svg"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# The same ureq as Finch: its default encryption (ring) builds on the Windows and Mac CI machines.
+ureq = "=3.5.2"
+open = "5"
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
