@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod catalog;
+pub mod installer;
 pub mod notes;
 pub mod settings;
 pub mod shelf;

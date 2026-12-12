@@ -1,7 +1,8 @@
 //! The Grove window: Discover (Spotlight, picture cards by group), Installed and Updates, and a
-//! details window for each app. Phase 1: the buttons open the app's download; installing,
-//! updating and removing from inside Grove come next.
+//! details window for each app. On Windows Grove installs, updates, opens and removes apps itself
+//! (installer.rs); on a Mac, until that's ready, Get opens the app's download.
 
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -9,6 +10,7 @@ use egui::{Align, Color32, CornerRadius, FontId, Layout, Margin, Pos2, Rect, Ric
 use sedge_kit::{Palette, icons, mix};
 
 use crate::catalog::{App, Client, System};
+use crate::installer::{self, Installed, Step};
 use crate::settings::Settings;
 use crate::shelf::{self, Shelf};
 
@@ -24,7 +26,31 @@ enum Page {
 }
 
 enum Loaded {
-    Done(Result<Vec<App>, String>, bool),
+    Done(Result<Vec<App>, String>, bool, HashMap<String, Installed>),
+}
+
+/// Something Grove is asked to do with an app. Jobs run one at a time, in order.
+enum Job {
+    Install(App),
+    Remove(String, Installed),
+}
+
+/// What a running job reports back.
+enum Work {
+    Step(String, Step),
+    Done(String, Result<String, String>, HashMap<String, Installed>),
+}
+
+/// What an app's main button does right now.
+#[derive(Clone, Copy, PartialEq)]
+enum Action {
+    Busy(Step),
+    Queued,
+    Update,
+    Open,
+    Install,
+    /// Installing isn't ready on this computer yet: open the download instead.
+    Download,
 }
 
 /// One Spotlight slide: an app that's out here, or one still being made.
@@ -52,6 +78,13 @@ pub struct GroveApp {
     spot_pinned: bool,
     details: Option<Details>,
     started: bool,
+    installed: HashMap<String, Installed>,
+    busy: HashMap<String, Step>,
+    queue: VecDeque<Job>,
+    work: Option<mpsc::Receiver<Work>>,
+    /// A message shown above the page: (text, is_problem).
+    notice: Option<(String, bool)>,
+    confirm_remove: Option<String>,
 }
 
 enum Details {
@@ -79,6 +112,12 @@ impl GroveApp {
             spot_pinned: false,
             details: None,
             started: false,
+            installed: HashMap::new(),
+            busy: HashMap::new(),
+            queue: VecDeque::new(),
+            work: None,
+            notice: None,
+            confirm_remove: None,
         }
     }
 
@@ -111,6 +150,18 @@ impl GroveApp {
         };
     }
 
+    /// For the screenshot tool: press an app's main button, as a click would.
+    pub fn press(&mut self, repo: &str, ctx: &egui::Context) {
+        if let Some(i) = self.find(repo) {
+            self.act(i, ctx);
+        }
+    }
+
+    /// True while an install or removal is running or waiting.
+    pub fn is_working(&self) -> bool {
+        self.work.is_some() || !self.queue.is_empty()
+    }
+
     pub fn set_search(&mut self, q: &str) {
         self.searching = !q.is_empty();
         self.search = q.to_string();
@@ -128,26 +179,178 @@ impl GroveApp {
         std::thread::spawn(move || {
             let result = client.catalog(system);
             let stale = client.stale.swap(false, std::sync::atomic::Ordering::Relaxed);
-            let _ = tx.send(Loaded::Done(result, stale));
+            let installed = result.as_ref().map(|apps| installer::installed(&titles(apps))).unwrap_or_default();
+            let _ = tx.send(Loaded::Done(result, stale, installed));
             ctx.request_repaint();
         });
         self.rx = Some(rx);
     }
 
-    fn poll(&mut self) {
-        let Some(rx) = &self.rx else { return };
-        if let Ok(Loaded::Done(result, stale)) = rx.try_recv() {
-            self.loading = false;
-            self.rx = None;
-            self.stale = stale;
-            match result {
-                Ok(apps) => {
-                    self.apps = apps;
-                    self.error = None;
+    fn poll(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.rx {
+            if let Ok(Loaded::Done(result, stale, installed)) = rx.try_recv() {
+                self.loading = false;
+                self.rx = None;
+                self.stale = stale;
+                match result {
+                    Ok(apps) => {
+                        self.apps = apps;
+                        self.installed = installed;
+                        self.error = None;
+                    }
+                    Err(e) => self.error = Some(e),
                 }
-                Err(e) => self.error = Some(e),
             }
         }
+        let mut finished = false;
+        if let Some(rx) = &self.work {
+            while let Ok(w) = rx.try_recv() {
+                match w {
+                    Work::Step(repo, step) => {
+                        self.busy.insert(repo, step);
+                    }
+                    Work::Done(repo, result, installed) => {
+                        self.busy.remove(&repo);
+                        self.installed = installed;
+                        self.notice = Some(match result {
+                            Ok(text) => (text, false),
+                            Err(text) => (text, true),
+                        });
+                        finished = true;
+                    }
+                }
+            }
+        }
+        if finished {
+            self.work = None;
+            self.start_next(ctx);
+        }
+    }
+
+    // ---- installing --------------------------------------------------------------------------
+
+    fn action(&self, i: usize) -> Action {
+        let a = &self.apps[i];
+        if let Some(step) = self.busy.get(&a.repo) {
+            return Action::Busy(*step);
+        }
+        if self.queue.iter().any(|j| matches!(j, Job::Install(x) if x.repo == a.repo) || matches!(j, Job::Remove(r, _) if *r == a.repo)) {
+            return Action::Queued;
+        }
+        if !installer::supported() {
+            return Action::Download;
+        }
+        match self.installed.get(&a.repo) {
+            Some(inst) if installer::is_newer(&a.version, &inst.version) => Action::Update,
+            Some(_) => Action::Open,
+            None => Action::Install,
+        }
+    }
+
+    fn act(&mut self, i: usize, ctx: &egui::Context) {
+        let a = self.apps[i].clone();
+        match self.action(i) {
+            Action::Install | Action::Update => self.enqueue(Job::Install(a), ctx),
+            Action::Open => {
+                if let Some(inst) = self.installed.get(&a.repo) {
+                    if let Err(e) = installer::open(inst, &a.title) {
+                        self.notice = Some((e, true));
+                    }
+                }
+            }
+            Action::Download => {
+                let _ = open::that(&a.download.browser_download_url);
+            }
+            Action::Busy(_) | Action::Queued => {}
+        }
+    }
+
+    fn updates(&self) -> Vec<usize> {
+        (0..self.apps.len()).filter(|&i| self.installed.get(&self.apps[i].repo).is_some_and(|inst| installer::is_newer(&self.apps[i].version, &inst.version))).collect()
+    }
+
+    fn enqueue(&mut self, job: Job, ctx: &egui::Context) {
+        self.queue.push_back(job);
+        self.start_next(ctx);
+    }
+
+    fn start_next(&mut self, ctx: &egui::Context) {
+        if self.work.is_some() {
+            return;
+        }
+        let Some(job) = self.queue.pop_front() else { return };
+        let (tx, rx) = mpsc::channel();
+        let all = titles(&self.apps);
+        let ctx = ctx.clone();
+        let repo = match &job {
+            Job::Install(a) => a.repo.clone(),
+            Job::Remove(r, _) => r.clone(),
+        };
+        self.busy.insert(repo.clone(), if matches!(job, Job::Remove(..)) { Step::Removing } else { Step::Downloading(0.0) });
+        std::thread::spawn(move || {
+            let tx2 = tx.clone();
+            let ctx2 = ctx.clone();
+            let r2 = repo.clone();
+            let step = move |s: Step| {
+                let _ = tx2.send(Work::Step(r2.clone(), s));
+                ctx2.request_repaint();
+            };
+            let result = match &job {
+                Job::Install(a) => {
+                    let was = installer::installed(&all).get(&a.repo).map(|i| i.version.clone());
+                    installer::install(a, &step).map(|_| match was {
+                        Some(_) => format!("{} is updated to {}.", a.title, a.version),
+                        None => format!("{} is installed.", a.title),
+                    })
+                }
+                Job::Remove(r, inst) => {
+                    let title = all.iter().find(|(x, _)| x == r).map(|(_, t)| t.clone()).unwrap_or_else(|| r.clone());
+                    installer::uninstall(r, inst, &step).map(|_| format!("{title} is removed."))
+                }
+            };
+            let _ = tx.send(Work::Done(repo, result, installer::installed(&all)));
+            ctx.request_repaint();
+        });
+        self.work = Some(rx);
+    }
+
+    /// The main button for app `i`: Install, Update, Open, or progress while busy.
+    fn main_button(&mut self, ui: &mut Ui, i: usize, size: Vec2, on_banner: bool) -> egui::Response {
+        let p = sedge_kit::palette(ui.ctx());
+        let action = self.action(i);
+        let label = match action {
+            Action::Busy(Step::Downloading(f)) => format!("Downloading {}%", (f * 100.0).round() as u32),
+            Action::Busy(Step::Installing) => "Installing…".into(),
+            Action::Busy(Step::Removing) => "Removing…".into(),
+            Action::Queued => "Waiting…".into(),
+            Action::Update => "Update".into(),
+            Action::Open => "Open".into(),
+            Action::Install => "Install".into(),
+            Action::Download => "Get".into(),
+        };
+        let strong = matches!(action, Action::Install | Action::Update | Action::Download);
+        let deep = mix(p.accent_bg, Color32::BLACK, 0.35);
+        let (fill, text) = match (on_banner, strong) {
+            (true, _) => (Color32::WHITE, deep),
+            (false, true) => (p.accent_bg, p.accent_fg),
+            (false, false) => (mix(p.card_bg, p.fg, 0.08), p.fg),
+        };
+        let enabled = !matches!(action, Action::Busy(_) | Action::Queued);
+        let b = egui::Button::new(RichText::new(label).strong().color(text)).fill(fill).corner_radius(CornerRadius::same(9));
+        let r = ui.add_enabled_ui(enabled, |ui| ui.add_sized(size, b)).inner;
+        let r = match action {
+            Action::Download => r.on_hover_text(format!("Download {} for {}", self.apps[i].title, self.system.name())),
+            _ => r,
+        };
+        if let Action::Busy(Step::Downloading(f)) = action {
+            let bar = Rect::from_min_size(r.rect.left_bottom() - Vec2::new(0.0, 3.0), Vec2::new(r.rect.width() * f, 3.0));
+            ui.painter().rect_filled(bar, CornerRadius::same(2), p.accent_bg);
+        }
+        if r.clicked() {
+            let ctx = ui.ctx().clone();
+            self.act(i, &ctx);
+        }
+        r
     }
 
     fn apply_theme(&mut self, ctx: &egui::Context) {
@@ -178,7 +381,7 @@ impl GroveApp {
         if !self.started {
             self.start(&ctx);
         }
-        self.poll();
+        self.poll(&ctx);
         self.apply_theme(&ctx);
         let p = sedge_kit::palette(&ctx);
 
@@ -194,6 +397,20 @@ impl GroveApp {
                         self.searching = false;
                     }
                     r.request_focus();
+                });
+            });
+        }
+        if let Some((text, problem)) = self.notice.clone() {
+            let fill = if problem { mix(p.window_bg, Color32::from_rgb(0xc0, 0x39, 0x2b), 0.22) } else { mix(p.window_bg, p.accent_bg, 0.22) };
+            egui::Panel::top("grove-notice").frame(egui::Frame::new().fill(fill).inner_margin(Margin::symmetric(16, 8))).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(if problem { icons::WARNING_CIRCLE } else { icons::CHECK_CIRCLE }).size(17.0));
+                    ui.label(text);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if sedge_kit::icon_button(ui, icons::X, "Dismiss").clicked() {
+                            self.notice = None;
+                        }
+                    });
                 });
             });
         }
@@ -236,6 +453,7 @@ impl GroveApp {
             });
         });
         self.details_window(&ctx);
+        self.confirm_window(&ctx);
         if self.page == Page::Discover && !self.spot_pinned {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
@@ -271,7 +489,9 @@ impl GroveApp {
                     ui.horizontal(|ui| {
                         let total = 3.0 * 104.0;
                         ui.add_space(((left - total) / 2.0 - 40.0).max(0.0));
-                        for (page, label) in [(Page::Discover, "Discover"), (Page::Installed, "Installed"), (Page::Updates, "Updates")] {
+                        let n = self.updates().len();
+                        let updates = if n > 0 { format!("Updates ({n})") } else { "Updates".to_string() };
+                        for (page, label) in [(Page::Discover, "Discover"), (Page::Installed, "Installed"), (Page::Updates, updates.as_str())] {
                             let on = self.page == page;
                             let b = egui::Button::new(RichText::new(label).strong()).selected(on).min_size(Vec2::new(100.0, 30.0)).corner_radius(CornerRadius::same(9));
                             if ui.add(b).clicked() {
@@ -364,10 +584,8 @@ impl GroveApp {
         child.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.horizontal(|ui| match slide.app {
                 Some(i) => {
-                    let get = egui::Button::new(RichText::new(format!("Get for {}", self.system.name())).strong().color(deep)).fill(white).corner_radius(CornerRadius::same(10));
-                    if ui.add(get).clicked() {
+                    if self.main_button(ui, i, Vec2::new(150.0, 32.0), true).clicked() {
                         clicked = true;
-                        let _ = open::that(&self.apps[i].download.browser_download_url);
                     }
                     let more = egui::Button::new(RichText::new("See what's inside").strong().color(white)).fill(Color32::from_white_alpha(40)).corner_radius(CornerRadius::same(10));
                     if ui.add(more).clicked() {
@@ -452,10 +670,7 @@ impl GroveApp {
                 let bw = ui.available_width();
                 match i {
                     Some(i) => {
-                        let b = egui::Button::new(RichText::new("Get").strong().color(p.accent_fg)).fill(p.accent_bg).corner_radius(CornerRadius::same(9));
-                        if ui.add_sized([bw, 30.0], b).on_hover_text(format!("Download {} for {}", s.name, self.system.name())).clicked() {
-                            let _ = open::that(&self.apps[i].download.browser_download_url);
-                        }
+                        self.main_button(ui, i, Vec2::new(bw, 30.0), false);
                     }
                     None => {
                         ui.add_enabled_ui(false, |ui| ui.add_sized([bw, 30.0], egui::Button::new("Coming later").corner_radius(CornerRadius::same(9))));
@@ -489,12 +704,107 @@ impl GroveApp {
             self.card_grid(ui, &items);
             return;
         }
-        // Installing from inside Grove comes in the next phase; until then nothing is tracked.
-        match self.page {
-            Page::Updates => empty(ui, icons::CHECK_CIRCLE, "No updates at this time", "Every app Grove installed is up to date. Grove checks again each time it opens."),
-            _ => empty(ui, icons::DOWNLOAD_SIMPLE, "Nothing installed yet", "Apps you install from Discover show up here."),
+        let rows: Vec<usize> = match self.page {
+            Page::Updates => self.updates(),
+            _ => {
+                let mut v: Vec<usize> = (0..self.apps.len()).filter(|&i| self.installed.contains_key(&self.apps[i].repo) || self.busy.contains_key(&self.apps[i].repo)).collect();
+                v.sort_by_key(|&i| self.apps[i].title.to_lowercase());
+                v
+            }
+        };
+        if rows.is_empty() {
+            match self.page {
+                Page::Updates => empty(ui, icons::CHECK_CIRCLE, "No updates at this time", "Every app you have is up to date. Grove checks again each time it opens."),
+                _ if !installer::supported() => empty(ui, icons::DOWNLOAD_SIMPLE, "Nothing to show yet", "Installing apps from Grove on this computer is coming soon. For now, Get downloads each app."),
+                _ => empty(ui, icons::DOWNLOAD_SIMPLE, "Nothing installed yet", "Apps you install from Discover show up here."),
+            }
+            return;
         }
-        let _ = p;
+        if self.page == Page::Updates {
+            ui.horizontal(|ui| {
+                let n = rows.len();
+                ui.label(sedge_kit::display(format!("{n} update{} ready", if n == 1 { "" } else { "s" }), 22.0));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if sedge_kit::suggested_button(ui, "Update all").clicked() {
+                        let ctx = ui.ctx().clone();
+                        for &i in &rows {
+                            if self.action(i) == Action::Update {
+                                self.enqueue(Job::Install(self.apps[i].clone()), &ctx);
+                            }
+                        }
+                    }
+                });
+            });
+            ui.add_space(10.0);
+        }
+        for i in rows {
+            let a = self.apps[i].clone();
+            sedge_kit::card(ui).inner_margin(Margin::same(12)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    app_icon(ui, &a.repo, 44.0);
+                    ui.add_space(6.0);
+                    let r = ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(sedge_kit::display(&a.title, 18.0));
+                        let here = self.installed.get(&a.repo).map(|x| x.version.clone()).unwrap_or_default();
+                        let line = if here.is_empty() { format!("Version {}", a.version) } else if installer::is_newer(&a.version, &here) { format!("{here} installed  ·  {} ready", a.version) } else { format!("Version {here}") };
+                        ui.label(RichText::new(line).small().color(p.muted));
+                    });
+                    if ui.interact(r.response.rect, ui.scope_id().with(("row", &a.repo)), Sense::click()).clicked() {
+                        self.details = Some(Details::App(i));
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if self.installed.contains_key(&a.repo) && !self.busy.contains_key(&a.repo) && sedge_kit::icon_button(ui, icons::TRASH, &format!("Remove {}", a.title)).clicked() {
+                            self.confirm_remove = Some(a.repo.clone());
+                        }
+                        self.main_button(ui, i, Vec2::new(150.0, 32.0), false);
+                    });
+                });
+            });
+            ui.add_space(8.0);
+        }
+    }
+
+    fn confirm_window(&mut self, ctx: &egui::Context) {
+        let Some(repo) = self.confirm_remove.clone() else { return };
+        let Some(inst) = self.installed.get(&repo).cloned() else {
+            self.confirm_remove = None;
+            return;
+        };
+        let title = self.apps.iter().find(|a| a.repo == repo).map(|a| a.title.clone()).unwrap_or_else(|| repo.clone());
+        let mut answer = None;
+        let modal = egui::Modal::new(egui::Id::unique("grove-remove")).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(Margin::same(20))).show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.label(sedge_kit::display(format!("Remove {title}?"), 22.0));
+            ui.add_space(6.0);
+            ui.label("The app is removed from this computer. Your own files are not touched.");
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                if ui.add_sized([110.0, 32.0], egui::Button::new("Cancel").corner_radius(CornerRadius::same(9))).clicked() {
+                    answer = Some(false);
+                }
+                let p = sedge_kit::palette(ui.ctx());
+                let red = Color32::from_rgb(0xc0, 0x39, 0x2b);
+                let b = egui::Button::new(RichText::new("Remove").strong().color(Color32::WHITE)).fill(red).corner_radius(CornerRadius::same(9));
+                if ui.add_sized([110.0, 32.0], b).clicked() {
+                    answer = Some(true);
+                }
+                let _ = p;
+            });
+        });
+        if modal.should_close() {
+            answer = Some(false);
+        }
+        match answer {
+            Some(true) => {
+                self.confirm_remove = None;
+                self.details = None;
+                self.enqueue(Job::Remove(repo, inst), ctx);
+            }
+            Some(false) => self.confirm_remove = None,
+            None => {}
+        }
     }
 
     // ---- details --------------------------------------------------------------------------
@@ -540,17 +850,23 @@ impl GroveApp {
                 }
                 match &app {
                     Some(a) => {
-                        let bw = ui.available_width();
-                        let b = egui::Button::new(RichText::new(format!("Get {} for {}", a.title, self.system.name())).strong().color(p.accent_fg)).fill(p.accent_bg).corner_radius(CornerRadius::same(10));
-                        if ui.add_sized([bw, 34.0], b).clicked() {
-                            let _ = open::that(&a.download.browser_download_url);
-                        }
+                        let i = self.find(&a.repo).unwrap_or(0);
+                        let removable = installer::supported() && self.installed.contains_key(&a.repo) && !self.busy.contains_key(&a.repo);
+                        ui.horizontal(|ui| {
+                            let bw = ui.available_width() - if removable { 44.0 } else { 0.0 };
+                            self.main_button(ui, i, Vec2::new(bw, 34.0), false);
+                            if removable && sedge_kit::icon_button(ui, icons::TRASH, &format!("Remove {}", a.title)).clicked() {
+                                self.confirm_remove = Some(a.repo.clone());
+                            }
+                        });
                         ui.add_space(10.0);
                         sedge_kit::card(ui).inner_margin(Margin::same(12)).show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             egui::Grid::new("grove-facts").num_columns(2).spacing(Vec2::new(18.0, 6.0)).show(ui, |ui| {
+                                let here = self.installed.get(&a.repo).map(|i| i.version.clone()).unwrap_or_else(|| "Not installed".into());
                                 for (k, v) in [
-                                    ("Version", a.version.clone()),
+                                    ("Latest version", a.version.clone()),
+                                    ("On this computer", here),
                                     ("Released", a.published.clone()),
                                     ("Download", format!("{} ({})", a.download.name, size(a.download.size))),
                                 ] {
@@ -655,4 +971,9 @@ fn crisp_text(ctx: &egui::Context) {
     o.subpixel_binning = false;
     o.font_hinting = true;
     ctx.set_global_style(style);
+}
+
+/// (repo, app name) of every app in the list, for finding what's installed.
+fn titles(apps: &[App]) -> Vec<(String, String)> {
+    apps.iter().map(|a| (a.repo.clone(), a.title.clone())).collect()
 }

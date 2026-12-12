@@ -10,8 +10,11 @@ fn main() {
     let mut size = Vec2::new(1060.0, 760.0);
     let mut app = grove::app::GroveApp::new();
     let mut details = None;
+    let mut press = Vec::new();
     for a in &args[1..] {
-        if let Some(r) = a.strip_prefix("details=") {
+        if let Some(r) = a.strip_prefix("press=") {
+            press.push(r.to_string());
+        } else if let Some(r) = a.strip_prefix("details=") {
             details = Some(r.to_string());
         } else if let Some(q) = a.strip_prefix("search=") {
             app.set_search(q);
@@ -27,6 +30,19 @@ fn main() {
     while harness.state().is_loading() && start.elapsed().as_secs() < 90 {
         std::thread::sleep(std::time::Duration::from_millis(100));
         harness.step();
+    }
+    for r in &press {
+        let ctx = harness.ctx.clone();
+        harness.state_mut().press(r, &ctx);
+    }
+    if !press.is_empty() {
+        // Shoot mid-way if asked (`midway`), otherwise wait for the work to finish.
+        let midway = args.iter().any(|a| a == "midway");
+        let t = std::time::Instant::now();
+        while harness.state().is_working() && t.elapsed().as_secs() < 300 && !(midway && t.elapsed().as_millis() > 1500) {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            harness.step();
+        }
     }
     if let Some(r) = details {
         harness.state_mut().open_details(&r);

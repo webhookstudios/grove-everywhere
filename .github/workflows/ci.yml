@@ -21,6 +21,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p grove --lib
       - run: cargo build --release -p grove
+      - name: Really install and remove Leaf (setup program) and Plot (.msi)
+        env:
+          GROVE_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GROVE_DATA_DIR: ${{ runner.temp }}\grove-data
+        run: target\release\grove.exe --install-test leaf plot
       - uses: actions/upload-artifact@v4
         with:
           name: grove-windows
