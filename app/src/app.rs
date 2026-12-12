@@ -179,6 +179,7 @@ impl GroveApp {
         let system = self.system;
         let ctx = ctx.clone();
         std::thread::spawn(move || {
+            crate::shelf::refresh(); // the shared Discover list from the website
             let result = client.catalog(system);
             let stale = client.stale.swap(false, std::sync::atomic::Ordering::Relaxed);
             let installed = result.as_ref().map(|apps| installer::installed(&titles(apps))).unwrap_or_default();
@@ -370,11 +371,12 @@ impl GroveApp {
     }
 
     fn slides(&self) -> Vec<Slide> {
-        let mut out: Vec<Slide> = shelf::SPOTLIGHT
+        let d = shelf::data();
+        let mut out: Vec<Slide> = d.spotlight
             .iter()
             .filter_map(|r| Some(Slide { shelf: shelf::find(r)?, app: Some(self.find(r)?) }))
             .collect();
-        out.extend(shelf::SPOTLIGHT_LATER.iter().filter(|r| self.find(r).is_none()).filter_map(|r| Some(Slide { shelf: shelf::find(r)?, app: None })));
+        out.extend(d.spotlight_later.iter().filter(|r| self.find(r).is_none()).filter_map(|r| Some(Slide { shelf: shelf::find(r)?, app: None })));
         out
     }
 
@@ -514,7 +516,7 @@ impl GroveApp {
             self.spotlight(ui, &slides);
             ui.add_space(14.0);
         }
-        for (title, items) in shelf::GROUPS {
+        for (title, items) in shelf::groups() {
             let shown: Vec<(&'static Shelf, Option<usize>)> =
                 items.iter().filter_map(|s| match self.find(s.repo) { Some(i) => Some((s, Some(i))), None if s.later => Some((s, None)), None => None }).collect();
             if shown.is_empty() {

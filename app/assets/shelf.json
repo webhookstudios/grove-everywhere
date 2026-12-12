@@ -1,0 +1,138 @@
+{
+  "_about": "The Discover page of Grove (Linux, and Windows/Mac). Both Groves read this file each time they open, so a change here reaches them without a new release. GitHub still decides what can be installed: an app shows up once its latest release has a download for that computer. Card pictures are grove/pictures/<repo>.jpg (640x400) and icons assets/icons/<repo>.svg on this site.",
+  "version": 1,
+  "groups": [
+    {
+      "title": "For work and school",
+      "apps": [
+        {
+          "repo": "quill",
+          "name": "Quill",
+          "kind": "Documents",
+          "pitch": "Write anything, from a letter to a book. Templates, drag-in blocks and the files you already have."
+        },
+        {
+          "repo": "plot",
+          "name": "Plot",
+          "kind": "Spreadsheets",
+          "pitch": "Budgets, gradebooks and invoices, with formulas that explain themselves and charts that keep up."
+        },
+        {
+          "repo": "dais",
+          "name": "Dais",
+          "kind": "Slides",
+          "pitch": "Slides for talks, lessons and pitches. Ten designs, charts from your numbers, and a recording of your talk."
+        },
+        {
+          "repo": "folio",
+          "name": "Folio",
+          "kind": "PDFs",
+          "pitch": "Read, mark up, fill in and sign PDFs, all on this computer without uploading anything."
+        },
+        {
+          "repo": "leaf",
+          "name": "Leaf",
+          "kind": "Notes",
+          "pitch": "Sticky notes that live on your desktop, in seven colors."
+        }
+      ]
+    },
+    {
+      "title": "For making things",
+      "apps": [
+        {
+          "repo": "current",
+          "name": "Current",
+          "kind": "Video",
+          "pitch": "Make a video from a ready-made template, with titles, transitions, effects and music."
+        },
+        {
+          "repo": "fathom",
+          "name": "Fathom",
+          "kind": "Pro video",
+          "pitch": "Professional video editing, frame by frame, with color grading and a full audio mix.",
+          "later": true
+        },
+        {
+          "repo": "glint",
+          "name": "Glint",
+          "kind": "Photos",
+          "pitch": "Sort, fix and finish your photos. Your originals are never changed.",
+          "later": true
+        },
+        {
+          "repo": "bramble",
+          "name": "Bramble",
+          "kind": "Design",
+          "pitch": "Posters, posts and pictures, from a blank page or a template.",
+          "later": true
+        },
+        {
+          "repo": "thrum",
+          "name": "Thrum",
+          "kind": "Audio",
+          "pitch": "Record, clean up and edit sound, with effects you hear as you change them."
+        },
+        {
+          "repo": "rustle",
+          "name": "Rustle",
+          "kind": "Music making",
+          "pitch": "Make music with loops, beats and instruments.",
+          "later": true
+        }
+      ]
+    },
+    {
+      "title": "For every day",
+      "apps": [
+        {
+          "repo": "fireside",
+          "name": "Fireside",
+          "kind": "Media player",
+          "pitch": "Videos, music, streams and free live TV, with folders shown as thumbnails."
+        },
+        {
+          "repo": "finch",
+          "name": "Finch",
+          "kind": "Podcasts",
+          "pitch": "Podcasts and internet radio, with offline downloads and an Up Next list."
+        },
+        {
+          "repo": "cocoon",
+          "name": "Cocoon",
+          "kind": "File converter",
+          "pitch": "Convert videos, music, pictures, documents and PDFs, all at once and all on this computer."
+        },
+        {
+          "repo": "fleece",
+          "name": "Fleece",
+          "kind": "Local AI",
+          "pitch": "Chat with AI models that run on your own computer, or write code with an assistant."
+        }
+      ]
+    }
+  ],
+  "more": [
+    {
+      "repo": "sheaf",
+      "name": "Sheaf",
+      "kind": "Window tabs",
+      "pitch": "Tab groups for any window. Put windows from different apps into one slot with a tab bar."
+    }
+  ],
+  "spotlight": [
+    "quill",
+    "plot",
+    "dais",
+    "folio",
+    "thrum",
+    "fireside",
+    "cocoon",
+    "finch",
+    "current"
+  ],
+  "spotlight_later": [
+    "fathom",
+    "glint"
+  ]
+}
