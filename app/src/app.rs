@@ -85,6 +85,7 @@ pub struct GroveApp {
     /// A message shown above the page: (text, is_problem).
     notice: Option<(String, bool)>,
     confirm_remove: Option<String>,
+    extra_shelves: HashMap<String, &'static Shelf>,
 }
 
 enum Details {
@@ -118,6 +119,7 @@ impl GroveApp {
             work: None,
             notice: None,
             confirm_remove: None,
+            extra_shelves: HashMap::new(),
         }
     }
 
@@ -524,6 +526,36 @@ impl GroveApp {
             self.card_grid(ui, &shown);
             ui.add_space(10.0);
         }
+        // Apps with a download for this computer that aren't on a shelf yet.
+        let unshelved: Vec<usize> = (0..self.apps.len()).filter(|&i| shelf::find(&self.apps[i].repo).is_none()).collect();
+        let more: Vec<(&'static Shelf, Option<usize>)> = unshelved.into_iter().map(|i| (self.shelf_of(i), Some(i))).collect();
+        if !more.is_empty() {
+            ui.add_space(6.0);
+            ui.label(sedge_kit::display("More apps", 22.0));
+            ui.add_space(6.0);
+            self.card_grid(ui, &more);
+        }
+    }
+
+    /// The shelf entry for app `i`; an app that isn't on a shelf gets one made from GitHub's
+    /// name and description (made once and kept).
+    fn shelf_of(&mut self, i: usize) -> &'static Shelf {
+        let a = &self.apps[i];
+        if let Some(s) = shelf::find(&a.repo) {
+            return s;
+        }
+        if let Some(s) = self.extra_shelves.get(&a.repo) {
+            return s;
+        }
+        let s: &'static Shelf = Box::leak(Box::new(Shelf {
+            repo: Box::leak(a.repo.clone().into_boxed_str()),
+            name: Box::leak(a.title.clone().into_boxed_str()),
+            kind: "App",
+            pitch: Box::leak(a.description.clone().into_boxed_str()),
+            later: false,
+        }));
+        self.extra_shelves.insert(a.repo.clone(), s);
+        s
     }
 
     fn spotlight(&mut self, ui: &mut Ui, slides: &[Slide]) {
@@ -700,7 +732,7 @@ impl GroveApp {
                 empty(ui, icons::MAGNIFYING_GLASS, "Nothing found", "No app matches your search.");
                 return;
             }
-            let items: Vec<(&'static Shelf, Option<usize>)> = found.iter().filter_map(|&i| shelf::find(&self.apps[i].repo).map(|s| (s, Some(i)))).collect();
+            let items: Vec<(&'static Shelf, Option<usize>)> = found.iter().map(|&i| (self.shelf_of(i), Some(i))).collect();
             self.card_grid(ui, &items);
             return;
         }
