@@ -1,6 +1,6 @@
 # Checks that Grove builds and its tests pass on Windows and Mac, on every push. The built
 # programs are kept as downloads on the run's page for trying on a real computer.
-# (Installers and releases come with phase 4.)
+# (Releases: see release.yml.)
 name: CI
 
 on:
@@ -56,7 +56,9 @@ jobs:
           GROVE_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GROVE_DATA_DIR: ${{ runner.temp }}/grove-data
         run: ./grove --install-test leaf plot | tee install-test.txt && grep -q '^PASS' install-test.txt
+      - name: Grove.app and the .dmg
+        run: bash packaging/mac/build-app.sh grove dist
       - uses: actions/upload-artifact@v4
         with:
           name: grove-mac
-          path: grove
+          path: dist/Grove-*-macos-universal.dmg
