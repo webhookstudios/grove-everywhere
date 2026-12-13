@@ -1,5 +1,5 @@
 //! Finds the apps on GitHub: every public webhookstudios repo whose latest release has a
-//! download for this computer ‚Äî a Windows installer (.msi or a setup .exe) on Windows, a .dmg on
+//! download for this computer — a Windows installer (.msi or a setup .exe) on Windows, a .dmg on
 //! a Mac. Apps without one for this computer are left out, so Grove only lists what runs here.
 //!
 //! Answers are kept on disk with their ETag: an unchanged answer costs GitHub's rate limit
