@@ -1,0 +1,45 @@
+# Publishes Grove for Mac as a release: push a tag such as v2.0.0 (it must match the version in
+# Cargo.toml) and this builds the universal app, makes the .dmg and attaches it to the release.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Check the tag matches Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p;}' Cargo.toml)
+          [ "v$version" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} does not match Cargo.toml version $version"; exit 1; }
+      - run: cargo test -p grove --lib
+      - name: Universal program
+        run: |
+          cargo build --release -p grove --target aarch64-apple-darwin
+          cargo build --release -p grove --target x86_64-apple-darwin
+          lipo -create -output grove target/aarch64-apple-darwin/release/grove target/x86_64-apple-darwin/release/grove
+      - name: Grove.app and the .dmg
+        run: bash packaging/mac/build-app.sh grove dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grove-mac-dmg
+          path: dist/Grove-*-macos-universal.dmg
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Grove ${GITHUB_REF_NAME#v}" --notes "Grove for Windows and Mac. This release has the Mac download: open the .dmg and drag Grove into Applications. The first time, right-click Grove and choose Open."
+          gh release upload "$GITHUB_REF_NAME" dist/Grove-*-macos-universal.dmg dist/SHA256SUMS.txt --clobber
