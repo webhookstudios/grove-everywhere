@@ -108,18 +108,17 @@
           "name": "Fleece",
           "kind": "Local AI",
           "pitch": "Chat with AI models that run on your own computer, or write code with an assistant."
+        },
+        {
+          "repo": "sheaf",
+          "name": "Sheaf",
+          "kind": "Window tabs",
+          "pitch": "Tab groups for any window. Put windows from different apps into one slot with a tab bar."
         }
       ]
     }
   ],
-  "more": [
-    {
-      "repo": "sheaf",
-      "name": "Sheaf",
-      "kind": "Window tabs",
-      "pitch": "Tab groups for any window. Put windows from different apps into one slot with a tab bar."
-    }
-  ],
+  "more": [],
   "spotlight": [
     "quill",
     "plot",
