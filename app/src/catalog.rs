@@ -210,6 +210,10 @@ pub fn app_from(repo: &Value, release: &Value, system: System) -> Option<App> {
     let assets: Vec<Asset> = serde_json::from_value(release["assets"].clone()).ok()?;
     let download = system.pick(&assets)?.clone();
     let name = repo["name"].as_str()?.to_string();
+    // Whoever is reading this list already has Grove.
+    if name == "grove" || name == "grove-everywhere" {
+        return None;
+    }
     let tag = release["tag_name"].as_str().unwrap_or_default();
     Some(App {
         title: crate::shelf::find(&name).map(|s| s.name.to_string()).unwrap_or_else(|| capitalize(&name)),
@@ -235,6 +239,15 @@ mod tests {
 
     fn release(names: &[&str]) -> Value {
         json!({"tag_name": "v1.2.0", "assets": names.iter().map(|n| json!({"name": n, "browser_download_url": format!("https://x/{n}"), "size": 1})).collect::<Vec<_>>()})
+    }
+
+    #[test]
+    fn grove_does_not_list_itself() {
+        let r = release(&["Grove-2.0.0-macos-universal.dmg"]);
+        for name in ["grove", "grove-everywhere"] {
+            let repo = json!({"name": name, "description": "d", "html_url": "h"});
+            assert!(app_from(&repo, &r, System::Mac).is_none());
+        }
     }
 
     #[test]
