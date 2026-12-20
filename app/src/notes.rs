@@ -41,6 +41,6 @@ fn clean(s: &str) -> String {
 mod tests {
     #[test]
     fn marks_are_removed() {
-        assert_eq!(super::clean("`folio-1.0.0.msi`"), "folio-1.0.0.msi");
+        assert_eq!(super::clean("`quill-1.0.0.msi`"), "quill-1.0.0.msi");
     }
 }

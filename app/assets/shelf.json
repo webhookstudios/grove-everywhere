@@ -24,12 +24,6 @@
           "pitch": "Slides for talks, lessons and pitches. Ten designs, charts from your numbers, and a recording of your talk."
         },
         {
-          "repo": "folio",
-          "name": "Folio",
-          "kind": "PDFs",
-          "pitch": "Read, mark up, fill in and sign PDFs, all on this computer without uploading anything."
-        },
-        {
           "repo": "leaf",
           "name": "Leaf",
           "kind": "Notes",
@@ -124,7 +118,6 @@
     "quill",
     "plot",
     "dais",
-    "folio",
     "thrum",
     "fireside",
     "cocoon",

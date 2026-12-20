@@ -29,7 +29,7 @@ cargo run
 Screenshots without opening a window:
 
 ```bash
-GROVE_SYSTEM=mac cargo run --example shot -- out.png [installed|updates] [details=folio] [search=pdf] [1060x1500]
+GROVE_SYSTEM=mac cargo run --example shot -- out.png [installed|updates] [details=quill] [search=pdf] [1060x1500]
 ```
 
 The Discover list (groups, Coming later, Spotlight order) is the website's `grove/shelf.json`, shared with the Linux Grove; `app/assets/shelf.json` is the built-in copy for when the site can't be reached. Add an app there (and a 640x400 picture in `grove/pictures/`), deploy the site, and every Grove shows it. `GROVE_SHELF_URL` points Grove at another copy, for testing.
