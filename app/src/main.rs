@@ -69,5 +69,17 @@ fn main() -> eframe::Result {
         viewport = viewport.with_icon(icon);
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
-    eframe::run_native("Grove", options, Box::new(|_cc| Ok(Box::new(Shell(app::GroveApp::new())))))
+    // Other Sedge apps start Grove with --appearance from their "Manage in Grove" link.
+    let appearance = args.iter().any(|a| a == "--appearance");
+    eframe::run_native(
+        "Grove",
+        options,
+        Box::new(move |_cc| {
+            let mut app = app::GroveApp::new();
+            if appearance {
+                app.show_page("appearance");
+            }
+            Ok(Box::new(Shell(app)))
+        }),
+    )
 }

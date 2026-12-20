@@ -12,6 +12,9 @@ use serde::Deserialize;
 
 pub use egui_phosphor::regular as icons;
 
+/// The shared theme (copied from sedge-design/rust/shared.rs).
+pub mod shared;
+
 // ---- palettes --------------------------------------------------------------------------------
 
 #[derive(Deserialize)]

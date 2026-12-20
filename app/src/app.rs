@@ -7,6 +7,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use egui::{Align, Color32, CornerRadius, FontId, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use sedge_kit::shared::{self, Follower};
 use sedge_kit::{Palette, icons, mix};
 
 use crate::catalog::{App, Client, System};
@@ -23,6 +24,7 @@ enum Page {
     Discover,
     Installed,
     Updates,
+    Appearance,
 }
 
 enum Loaded {
@@ -86,6 +88,11 @@ pub struct GroveApp {
     notice: Option<(String, bool)>,
     confirm_remove: Option<String>,
     extra_shelves: HashMap<String, &'static Shelf>,
+    /// Keeps Grove in the shared look, and tells it when another app changed the shared files.
+    follower: Follower,
+    /// The Appearance page's list of apps, and the `follower.changes` it was read at.
+    joined: Vec<shared::AppEntry>,
+    joined_at: Option<u64>,
 }
 
 enum Details {
@@ -95,6 +102,11 @@ enum Details {
 
 impl GroveApp {
     pub fn new() -> Self {
+        let existed = Settings::exists();
+        let mut settings = Settings::load();
+        let s = &mut settings;
+        let follower = Follower::new("io.github.webhookstudios.Grove", "Grove", &mut s.theme, &mut s.scheme, &mut s.accent, existed);
+        settings.save();
         Self {
             system: System::current(),
             client: Arc::new(Client::new()),
@@ -106,7 +118,7 @@ impl GroveApp {
             page: Page::Discover,
             search: String::new(),
             searching: false,
-            settings: Settings::load(),
+            settings,
             palette: None,
             spot: 0,
             spot_since: Instant::now(),
@@ -120,6 +132,9 @@ impl GroveApp {
             notice: None,
             confirm_remove: None,
             extra_shelves: HashMap::new(),
+            follower,
+            joined: Vec::new(),
+            joined_at: None,
         }
     }
 
@@ -128,6 +143,9 @@ impl GroveApp {
         egui_extras::install_image_loaders(ctx);
         sedge_kit::install_fonts(ctx);
         self.started = true;
+        if let Ok(exe) = std::env::current_exe() {
+            shared::register_grove(&exe, &["--appearance"]);
+        }
         self.reload(ctx);
     }
 
@@ -141,6 +159,7 @@ impl GroveApp {
         self.page = match page {
             "installed" => Page::Installed,
             "updates" => Page::Updates,
+            "appearance" => Page::Appearance,
             _ => Page::Discover,
         };
     }
@@ -386,6 +405,10 @@ impl GroveApp {
             self.start(&ctx);
         }
         self.poll(&ctx);
+        let s = &mut self.settings;
+        if self.follower.poll(&ctx, &mut s.theme, &mut s.scheme, &mut s.accent) {
+            s.save();
+        }
         self.apply_theme(&ctx);
         let p = sedge_kit::palette(&ctx);
 
@@ -448,7 +471,9 @@ impl GroveApp {
                         ui.label(RichText::new("You are offline, so this list may be out of date.").color(p.muted));
                         ui.add_space(8.0);
                     }
-                    if self.page == Page::Discover && self.search.trim().is_empty() {
+                    if self.page == Page::Appearance {
+                        self.appearance(ui);
+                    } else if self.page == Page::Discover && self.search.trim().is_empty() {
                         self.discover(ui);
                     } else {
                         self.list(ui);
@@ -458,6 +483,10 @@ impl GroveApp {
         });
         self.details_window(&ctx);
         self.confirm_window(&ctx);
+        let s = &mut self.settings;
+        if shared::overlays(&ctx, &mut self.follower, &mut s.theme, &mut s.scheme, &mut s.accent).changed {
+            s.save();
+        }
         if self.page == Page::Discover && !self.spot_pinned {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
@@ -472,9 +501,10 @@ impl GroveApp {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let menu = sedge_kit::icon_button(ui, icons::LIST, "Main menu");
-                egui::Popup::menu(&menu).show(|ui| {
+                // A click on the themes header or a switch keeps the menu open.
+                egui::Popup::menu(&menu).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                     let s = &mut self.settings;
-                    if sedge_kit::theme_picker(ui, &mut s.theme, &mut s.scheme, &mut s.accent).changed {
+                    if shared::theme_section(ui, &mut self.follower, &mut s.theme, &mut s.scheme, &mut s.accent).changed {
                         s.save();
                     }
                     ui.separator();
@@ -491,11 +521,11 @@ impl GroveApp {
                 let left = ui.available_width();
                 ui.allocate_ui_with_layout(Vec2::new(left, 32.0), Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
                     ui.horizontal(|ui| {
-                        let total = 3.0 * 104.0;
+                        let total = 4.0 * 104.0;
                         ui.add_space(((left - total) / 2.0 - 40.0).max(0.0));
                         let n = self.updates().len();
                         let updates = if n > 0 { format!("Updates ({n})") } else { "Updates".to_string() };
-                        for (page, label) in [(Page::Discover, "Discover"), (Page::Installed, "Installed"), (Page::Updates, updates.as_str())] {
+                        for (page, label) in [(Page::Discover, "Discover"), (Page::Installed, "Installed"), (Page::Updates, updates.as_str()), (Page::Appearance, "Appearance")] {
                             let on = self.page == page;
                             let b = egui::Button::new(RichText::new(label).strong()).selected(on).min_size(Vec2::new(100.0, 30.0)).corner_radius(CornerRadius::same(9));
                             if ui.add(b).clicked() {
@@ -504,6 +534,106 @@ impl GroveApp {
                         }
                     });
                 });
+            });
+        });
+    }
+
+    // ---- Appearance ------------------------------------------------------------------------
+
+    /// One theme for every Sedge app: the shared picker, and which apps follow it.
+    fn appearance(&mut self, ui: &mut Ui) {
+        let p = sedge_kit::palette(ui.ctx());
+        if self.joined_at != Some(self.follower.changes) {
+            self.joined = shared::list_apps();
+            self.joined_at = Some(self.follower.changes);
+        }
+        // Installed apps that haven't joined yet (an older version without the shared theme).
+        let joined_names: Vec<String> = self.joined.iter().map(|a| a.name.to_lowercase()).collect();
+        let mut waiting: Vec<String> = self
+            .installed
+            .keys()
+            .filter_map(|repo| self.find(repo).map(|i| self.apps[i].title.clone()))
+            .filter(|t| !joined_names.contains(&t.to_lowercase()) && t != "Grove")
+            .collect();
+        waiting.sort();
+        let repo_of = |name: &str| -> String {
+            self.apps.iter().find(|a| a.title.eq_ignore_ascii_case(name)).map_or_else(|| name.to_lowercase(), |a| a.repo.clone())
+        };
+        let joined_repos: Vec<String> = self.joined.iter().map(|a| repo_of(&a.name)).collect();
+        let waiting_repos: Vec<String> = waiting.iter().map(|n| repo_of(n)).collect();
+
+        ui.columns_const(|[left, right]| {
+            left.set_max_width(320.0);
+            left.label(sedge_kit::display("Theme for all apps", 22.0));
+            left.label(RichText::new("Every app set to follow changes at once, even open ones.").color(p.muted));
+            left.add_space(10.0);
+            sedge_kit::card(left).show(left, |ui| {
+                let mut look = shared::load_shared().unwrap_or_default();
+                if sedge_kit::theme_picker(ui, &mut look.theme, &mut look.scheme, &mut look.accent).changed {
+                    shared::save_shared(&look, "io.github.webhookstudios.Grove");
+                    if self.follower.follow {
+                        look.put(&mut self.settings.theme, &mut self.settings.scheme, &mut self.settings.accent);
+                        self.settings.save();
+                    }
+                }
+            });
+
+            right.horizontal(|ui| {
+                ui.label(sedge_kit::display("Your apps", 22.0));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let any_own = self.joined.iter().any(|a| !a.follow);
+                    if ui.add_enabled(any_own, egui::Button::new("Make all follow")).clicked() {
+                        for a in self.joined.iter_mut().filter(|a| !a.follow) {
+                            shared::save_follow(&a.id, &a.name, true);
+                            a.follow = true;
+                        }
+                    }
+                });
+            });
+            right.add_space(8.0);
+            if self.joined.is_empty() && waiting.is_empty() {
+                right.label(RichText::new("No Sedge apps with themes yet. Apps you install show up here.").color(p.muted));
+            }
+            sedge_kit::card(right).show(right, |ui| {
+                ui.set_width(ui.available_width());
+                let rows = self.joined.len() + waiting.len();
+                let mut n = 0;
+                for (a, repo) in self.joined.iter_mut().zip(&joined_repos) {
+                    n += 1;
+                    ui.horizontal(|ui| {
+                        ui.set_min_height(34.0);
+                        app_icon(ui, repo, 26.0);
+                        ui.label(RichText::new(&a.name).strong());
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let mut on = a.follow;
+                            if shared::toggle(ui, &mut on).on_hover_text(if on { "Follows the shared theme" } else { "Uses its own theme" }).changed() {
+                                shared::save_follow(&a.id, &a.name, on);
+                                a.follow = on;
+                            }
+                            ui.add_space(6.0);
+                            shared::status_pill(ui, if a.follow { "Follows" } else { "Own theme" }, a.follow);
+                        });
+                    });
+                    if n < rows {
+                        ui.separator();
+                    }
+                }
+                for (name, repo) in waiting.iter().zip(&waiting_repos) {
+                    n += 1;
+                    ui.horizontal(|ui| {
+                        ui.set_min_height(34.0);
+                        app_icon(ui, repo, 26.0);
+                        ui.label(RichText::new(name).strong());
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(RichText::new("Update to join").small().color(p.muted));
+                            ui.add_space(6.0);
+                            shared::status_pill(ui, "Not updated", false);
+                        });
+                    });
+                    if n < rows {
+                        ui.separator();
+                    }
+                }
             });
         });
     }

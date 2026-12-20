@@ -21,6 +21,11 @@ fn path() -> std::path::PathBuf {
 }
 
 impl Settings {
+    /// True when Grove has run here before (so the shared theme treats this as an update).
+    pub fn exists() -> bool {
+        path().exists()
+    }
+
     pub fn load() -> Self {
         std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
