@@ -1,5 +1,6 @@
-# Publishes Grove for Mac as a release: push a tag such as v2.0.0 (it must match the version in
-# Cargo.toml) and this builds the universal app, makes the .dmg and attaches it to the release.
+# Publishes Grove for Windows and Mac: push a tag such as v2.0.1 (it must match the version in
+# Cargo.toml). Builds the Windows setup program and the universal Mac .dmg, then makes the release
+# with both files and RELEASE-NOTES.md. Run by hand, it only builds the files.
 name: Release
 
 on:
@@ -8,9 +9,31 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p grove --lib
+      - run: cargo build --release -p grove
+      - name: Setup program, really installed and removed
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DVersion=$v" packaging\windows\grove.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & packaging\windows\test-installer.ps1 -Setup "dist\Grove-$v-windows-x64-setup.exe" -Version $v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grove-windows
+          path: dist/Grove-*-windows-x64-setup.exe
+
   mac:
     runs-on: macos-latest
     steps:
@@ -19,27 +42,40 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
-      - name: Check the tag matches Cargo.toml
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          version=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p;}' Cargo.toml)
-          [ "v$version" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} does not match Cargo.toml version $version"; exit 1; }
       - run: cargo test -p grove --lib
       - name: Universal program
         run: |
           cargo build --release -p grove --target aarch64-apple-darwin
           cargo build --release -p grove --target x86_64-apple-darwin
           lipo -create -output grove target/aarch64-apple-darwin/release/grove target/x86_64-apple-darwin/release/grove
+          ./grove --self-check
       - name: Grove.app and the .dmg
         run: bash packaging/mac/build-app.sh grove dist
       - uses: actions/upload-artifact@v4
         with:
-          name: grove-mac-dmg
+          name: grove-mac
           path: dist/Grove-*-macos-universal.dmg
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  release:
+    needs: [windows, mac]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag matches Cargo.toml
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Grove ${GITHUB_REF_NAME#v}" --notes "Grove for Windows and Mac. This release has the Mac download: open the .dmg and drag Grove into Applications. The first time, right-click Grove and choose Open."
-          gh release upload "$GITHUB_REF_NAME" dist/Grove-*-macos-universal.dmg dist/SHA256SUMS.txt --clobber
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p;}' Cargo.toml)
+          [ "v$version" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} does not match Cargo.toml version $version"; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(ls files/*-windows-x64-setup.exe files/*-macos-universal.dmg | wc -l)" -eq 2
+          (cd files && sha256sum Grove-* > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" files/* --verify-tag --latest \
+            --title "Grove ${GITHUB_REF_NAME#v}" --notes-file RELEASE-NOTES.md

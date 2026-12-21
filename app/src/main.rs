@@ -56,6 +56,12 @@ fn main() -> eframe::Result {
     if args.first().map(String::as_str) == Some("--install-test") {
         install_test(&args[1..]);
     }
+    // Used by CI: the installed program starts, and its built-in list and pictures load.
+    if args.iter().any(|a| a == "--self-check") {
+        let _ = app::GroveApp::new();
+        println!("Grove {} is OK", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let icon = image::load_from_memory(include_bytes!("../assets/grove-256.png")).ok().map(|i| {
         let i = i.to_rgba8();
         egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }

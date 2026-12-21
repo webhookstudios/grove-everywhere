@@ -32,10 +32,19 @@ jobs:
           Get-Content install-test.txt
           if ($p.ExitCode -ne 0) { exit 1 }
           if (-not (Select-String -Path install-test.txt -Pattern '^PASS' -Quiet)) { exit 1 }
+      - name: Setup program, really installed and removed
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DVersion=$v" packaging\windows\grove.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & packaging\windows\test-installer.ps1 -Setup "dist\Grove-$v-windows-x64-setup.exe" -Version $v
       - uses: actions/upload-artifact@v4
         with:
           name: grove-windows
-          path: target/release/grove.exe
+          path: dist/Grove-*-windows-x64-setup.exe
 
   mac:
     runs-on: macos-latest

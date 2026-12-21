@@ -25,6 +25,10 @@ open = "5"
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 
+[build-dependencies]
+# Only does anything when building for Windows (the program's icon).
+winresource = "0.1"
+
 [target.'cfg(windows)'.dependencies]
 # The uninstall list in the registry: what's installed and how to remove it.
 winreg = "0.55"
