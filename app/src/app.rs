@@ -527,7 +527,11 @@ impl GroveApp {
                         let updates = if n > 0 { format!("Updates ({n})") } else { "Updates".to_string() };
                         for (page, label) in [(Page::Discover, "Discover"), (Page::Installed, "Installed"), (Page::Updates, updates.as_str()), (Page::Appearance, "Appearance")] {
                             let on = self.page == page;
-                            let b = egui::Button::new(RichText::new(label).strong()).selected(on).min_size(Vec2::new(100.0, 30.0)).corner_radius(CornerRadius::same(9));
+                            let mut text = RichText::new(label).strong();
+                            if on {
+                                text = text.color(sedge_kit::palette(ui.ctx()).accent_fg); // strong() alone stays dark on the accent
+                            }
+                            let b = egui::Button::new(text).selected(on).min_size(Vec2::new(100.0, 30.0)).corner_radius(CornerRadius::same(9));
                             if ui.add(b).clicked() {
                                 self.page = page;
                             }
