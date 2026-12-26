@@ -187,6 +187,7 @@ pub fn icon(repo: &str) -> Option<&'static [u8]> {
         "rustle" => include_bytes!("../assets/icons/rustle.svg"),
         "sheaf" => include_bytes!("../assets/icons/sheaf.svg"),
         "thrum" => include_bytes!("../assets/icons/thrum.svg"),
+        "weave" => include_bytes!("../assets/icons/weave.svg"),
         _ => return None,
     })
 }
@@ -207,6 +208,7 @@ fn built_in_picture(repo: &str) -> Option<&'static [u8]> {
         "quill" => include_bytes!("../assets/shots/quill.jpg"),
         "rustle" => include_bytes!("../assets/shots/rustle.jpg"),
         "thrum" => include_bytes!("../assets/shots/thrum.jpg"),
+        "weave" => include_bytes!("../assets/shots/weave.jpg"),
         _ => return None,
     })
 }

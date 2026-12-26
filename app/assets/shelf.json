@@ -24,6 +24,12 @@
           "pitch": "Slides for talks, lessons and pitches. Ten designs, charts from your numbers, and a recording of your talk."
         },
         {
+          "repo": "weave",
+          "name": "Weave",
+          "kind": "PDFs",
+          "pitch": "Read, edit, convert, OCR, organize and sign PDFs, locally on your computer with accessibility tools included."
+        },
+        {
           "repo": "leaf",
           "name": "Leaf",
           "kind": "Notes",
@@ -38,28 +44,19 @@
           "repo": "current",
           "name": "Current",
           "kind": "Video",
-          "pitch": "Make a video from a ready-made template, with titles, transitions, effects and music."
-        },
-        {
-          "repo": "fathom",
-          "name": "Fathom",
-          "kind": "Pro video",
-          "pitch": "Professional video editing, frame by frame, with color grading and a full audio mix.",
-          "later": true
+          "pitch": "Edit from scratch or start from a template, with titles, transitions, effects and music."
         },
         {
           "repo": "glint",
           "name": "Glint",
           "kind": "Photos",
-          "pitch": "Sort, fix and finish your photos. Your originals are never changed.",
-          "later": true
+          "pitch": "Sort, fix and finish your photos. Your originals are never changed."
         },
         {
           "repo": "bramble",
           "name": "Bramble",
           "kind": "Design",
-          "pitch": "Posters, posts and pictures, from a blank page or a template.",
-          "later": true
+          "pitch": "Designs, slides, videos, documents and photos in one app, with 260 templates to start from."
         },
         {
           "repo": "thrum",
@@ -71,8 +68,7 @@
           "repo": "rustle",
           "name": "Rustle",
           "kind": "Music making",
-          "pitch": "Make music with loops, beats and instruments.",
-          "later": true
+          "pitch": "Make music with loops, beats and instruments. Play along, record and mix in one place."
         }
       ]
     },
@@ -117,14 +113,16 @@
     "quill",
     "plot",
     "dais",
+    "weave",
+    "bramble",
     "thrum",
+    "rustle",
     "fireside",
     "cocoon",
     "finch",
     "current"
   ],
   "spotlight_later": [
-    "fathom",
     "glint"
   ]
 }
